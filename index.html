@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>お絵描きパズル — 描いて、解かせて、ドーン！</title>
   <meta name="description" content="友達が描いたしょうもない絵やサプライズをパズルで解いて「ドーン！」と楽しむWebゲーム。インストール不要・URLでシェア！" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -36,7 +36,12 @@
       <!-- Canvas Card -->
       <section class="card canvas-card">
         <div class="canvas-topbar">
-          <span class="canvas-topbar-label">🎨 キャンバス</span>
+          <div class="zoom-controls" aria-label="キャンバス拡大縮小">
+            <button id="btn-zoom-out" class="zoom-btn" type="button" disabled title="縮小" aria-label="縮小">－</button>
+            <button id="btn-zoom-reset" class="zoom-readout" type="button" title="100%に戻す">100%</button>
+            <button id="btn-zoom-in" class="zoom-btn" type="button" title="拡大" aria-label="拡大">＋</button>
+            <button id="btn-pan-mode" class="zoom-btn zoom-pan-btn" type="button" hidden title="キャンバスを移動" aria-pressed="false">✋ 移動</button>
+          </div>
           <div class="canvas-actions">
             <button id="btn-undo" class="tool-btn" type="button" disabled title="1手戻す (Ctrl+Z)">
               ↩ 1手戻す
@@ -48,10 +53,10 @@
         </div>
 
         <div class="canvas-frame" id="draw-frame">
-          <canvas id="draw-canvas" width="512" height="512"></canvas>
+          <canvas id="draw-canvas" width="768" height="768"></canvas>
           <div id="draw-placeholder" class="canvas-placeholder">
             <span>ここに指やマウスで描いてね！</span>
-            <small>色・太さ・消しゴム対応（Ctrl+Zで1手戻す）</small>
+            <small>2本指ピンチや＋ボタンで拡大できるよ</small>
           </div>
         </div>
 

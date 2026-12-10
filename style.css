@@ -180,13 +180,76 @@ input {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
-.canvas-topbar-label {
-  font-size: 0.88rem;
+.zoom-controls {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.zoom-btn,
+.zoom-readout {
+  height: 32px;
+  background: #F6F5F0;
+  border: 2px solid var(--ink);
+  border-radius: var(--radius-sm);
+  box-shadow: 2px 2px 0 var(--ink);
   font-weight: 900;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.1s ease, box-shadow 0.1s ease, background 0.15s ease;
+}
+
+.zoom-btn {
+  width: 32px;
+  padding: 0;
+  font-size: 1rem;
+  line-height: 1;
+}
+
+.zoom-readout {
+  min-width: 50px;
+  padding: 0 7px;
+  font-size: 0.76rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.zoom-pan-btn {
+  width: auto;
+  padding: 0 9px;
+  font-size: 0.76rem;
+  gap: 3px;
+}
+
+.zoom-pan-btn.is-active {
+  background: var(--accent-yellow);
+}
+
+.zoom-btn:hover:not(:disabled),
+.zoom-readout:hover {
+  background: #ECEAE0;
+}
+
+.zoom-pan-btn.is-active:hover {
+  background: var(--accent-yellow-hover);
+}
+
+.zoom-btn:active:not(:disabled),
+.zoom-readout:active {
+  transform: translate(2px, 2px);
+  box-shadow: 0 0 0 var(--ink);
+}
+
+.zoom-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+  box-shadow: none;
+  transform: translate(1px, 1px);
 }
 
 .canvas-actions {
@@ -240,12 +303,22 @@ input {
   cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath d='M12 2v20M2 12h20' stroke='%23ffffff' stroke-width='4' stroke-linecap='square'/%3E%3Cpath d='M12 2v20M2 12h20' stroke='%23000000' stroke-width='2' stroke-linecap='square'/%3E%3C/svg%3E") 12 12, crosshair;
 }
 
+.canvas-frame.is-pan-mode {
+  cursor: grab;
+}
+
+.canvas-frame.is-pan-mode.is-panning {
+  cursor: grabbing;
+}
+
 #draw-canvas {
   display: block;
   width: 100%;
   height: 100%;
   touch-action: none;
   cursor: inherit;
+  transform-origin: 0 0;
+  will-change: transform;
 }
 
 .canvas-placeholder {

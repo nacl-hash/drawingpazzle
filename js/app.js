@@ -12,6 +12,9 @@
   const MIN_POINT_DIST = 2.8; // In 0..255 logical coordinates
   const PUZZLE_SOURCE_SIZE = 480; // Divisible evenly by both 3 (160) and 4 (120)
   const STORAGE_KEY_CREATED = 'hasCreatedPuzzle';
+  const MIN_ZOOM = 1;
+  const MAX_ZOOM = 4;
+  const ZOOM_STEP = 0.5;
 
   // --- App State ---
   const createState = {
@@ -24,9 +27,25 @@
     effect: 'impact',
     message: '',
     isDrawing: false,
+    drawPointerId: null,
+    drawStartedAt: 0,
     lastToken: '',
     lastBg: 'plain'
   };
+
+  const viewTransform = {
+    zoom: 1,
+    panX: 0,
+    panY: 0,
+    panMode: false
+  };
+
+  // Multi-touch & Pan gesture tracking
+  const activePointers = new Map(); // pointerId -> { x, y }
+  let isPinching = false;
+  let pinchState = null;
+  let isSinglePanning = false;
+  let singlePanState = null;
 
   const playState = {
     puzzle: null,       // { strokes, gridSize, effect, message }
@@ -57,6 +76,10 @@
     drawFrame: document.getElementById('draw-frame'),
     drawCanvas: document.getElementById('draw-canvas'),
     drawPlaceholder: document.getElementById('draw-placeholder'),
+    btnZoomOut: document.getElementById('btn-zoom-out'),
+    btnZoomReset: document.getElementById('btn-zoom-reset'),
+    btnZoomIn: document.getElementById('btn-zoom-in'),
+    btnPanMode: document.getElementById('btn-pan-mode'),
     btnUndo: document.getElementById('btn-undo'),
     btnClear: document.getElementById('btn-clear'),
     colorBtns: document.querySelectorAll('.color-btn'),
@@ -245,6 +268,7 @@
     showView('create');
     updatePaletteUI();
     renderTemplatePicker(false);
+    resetCanvasZoom();
     redrawCreateCanvas();
     global.scrollTo({ top: 0, behavior: 'smooth' });
   }
@@ -409,23 +433,206 @@
     if (createState.strokes.length === 0) return;
     createState.isDrawing = false;
     createState.currentStroke = null;
+    createState.drawPointerId = null;
     createState.strokes.pop();
     Sound.playUndo();
     clearCreateError();
     redrawCreateCanvas();
   }
 
+  // ==========================================================
+  // Create Mode: Canvas Zoom & Pan
+  // ==========================================================
+
+  function applyCanvasTransform() {
+    const fw = el.drawFrame.clientWidth || 1;
+    const fh = el.drawFrame.clientHeight || 1;
+
+    let z = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, viewTransform.zoom));
+    if (z <= 1.01) {
+      z = 1;
+      viewTransform.panX = 0;
+      viewTransform.panY = 0;
+      viewTransform.panMode = false;
+    } else {
+      const minX = fw - fw * z;
+      const minY = fh - fh * z;
+      viewTransform.panX = Math.max(minX, Math.min(0, viewTransform.panX));
+      viewTransform.panY = Math.max(minY, Math.min(0, viewTransform.panY));
+    }
+    viewTransform.zoom = z;
+
+    el.drawCanvas.style.transform =
+      'translate(' + viewTransform.panX.toFixed(2) + 'px, ' + viewTransform.panY.toFixed(2) + 'px) scale(' + z.toFixed(4) + ')';
+
+    // Update zoom UI controls
+    const pct = Math.round(z * 100);
+    el.btnZoomReset.textContent = pct + '%';
+    el.btnZoomOut.disabled = z <= MIN_ZOOM + 0.001;
+    el.btnZoomIn.disabled = z >= MAX_ZOOM - 0.001;
+
+    const isZoomed = z > MIN_ZOOM + 0.001;
+    el.btnPanMode.hidden = !isZoomed;
+    el.btnPanMode.classList.toggle('is-active', viewTransform.panMode && isZoomed);
+    el.btnPanMode.setAttribute('aria-pressed', String(viewTransform.panMode && isZoomed));
+    el.drawFrame.classList.toggle('is-pan-mode', viewTransform.panMode && isZoomed);
+  }
+
+  function zoomAroundPoint(newZoom, focalX, focalY) {
+    const oldZoom = viewTransform.zoom;
+    const clampedZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, newZoom));
+    const u = (focalX - viewTransform.panX) / oldZoom;
+    const v = (focalY - viewTransform.panY) / oldZoom;
+    viewTransform.zoom = clampedZoom;
+    viewTransform.panX = focalX - u * clampedZoom;
+    viewTransform.panY = focalY - v * clampedZoom;
+    applyCanvasTransform();
+  }
+
+  function resetCanvasZoom() {
+    viewTransform.zoom = 1;
+    viewTransform.panX = 0;
+    viewTransform.panY = 0;
+    viewTransform.panMode = false;
+    applyCanvasTransform();
+  }
+
+  function setPanMode(enabled) {
+    viewTransform.panMode = Boolean(enabled) && viewTransform.zoom > MIN_ZOOM + 0.001;
+    applyCanvasTransform();
+  }
+
+  el.btnZoomIn.addEventListener('click', function () {
+    const fw = el.drawFrame.clientWidth || 1;
+    const fh = el.drawFrame.clientHeight || 1;
+    const nextZoom = Math.round((viewTransform.zoom + ZOOM_STEP) * 10) / 10;
+    zoomAroundPoint(nextZoom, fw / 2, fh / 2);
+    Sound.playTap();
+  });
+
+  el.btnZoomOut.addEventListener('click', function () {
+    const fw = el.drawFrame.clientWidth || 1;
+    const fh = el.drawFrame.clientHeight || 1;
+    const nextZoom = Math.round((viewTransform.zoom - ZOOM_STEP) * 10) / 10;
+    zoomAroundPoint(nextZoom, fw / 2, fh / 2);
+    Sound.playTap();
+  });
+
+  el.btnZoomReset.addEventListener('click', function () {
+    if (viewTransform.zoom === 1) return;
+    resetCanvasZoom();
+    Sound.playTap();
+  });
+
+  el.btnPanMode.addEventListener('click', function () {
+    setPanMode(!viewTransform.panMode);
+    Sound.playTap();
+  });
+
+  // Desktop Ctrl+Wheel zoom on canvas
+  el.drawFrame.addEventListener('wheel', function (e) {
+    if (!e.ctrlKey && !e.metaKey) return;
+    e.preventDefault();
+    const rect = el.drawFrame.getBoundingClientRect();
+    const fx = e.clientX - rect.left;
+    const fy = e.clientY - rect.top;
+    const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+    zoomAroundPoint(viewTransform.zoom * factor, fx, fy);
+  }, { passive: false });
+
+  global.addEventListener('resize', applyCanvasTransform);
+
+  function startPinchGesture() {
+    const pts = Array.from(activePointers.values());
+    if (pts.length < 2) return;
+
+    // Cancel tiny accidental stroke started just before 2nd finger landed
+    if (createState.isDrawing) {
+      const elapsed = performance.now() - createState.drawStartedAt;
+      const ptsLen = createState.currentStroke ? createState.currentStroke.points.length : 0;
+      if (elapsed < 280 && ptsLen <= 4 && createState.strokes.length > 0) {
+        createState.strokes.pop();
+        redrawCreateCanvas();
+      }
+      createState.isDrawing = false;
+      createState.currentStroke = null;
+      createState.drawPointerId = null;
+    }
+
+    isSinglePanning = false;
+    singlePanState = null;
+    isPinching = true;
+
+    const rect = el.drawFrame.getBoundingClientRect();
+    const p1 = pts[0];
+    const p2 = pts[1];
+    const startDist = Math.max(10, Math.hypot(p2.x - p1.x, p2.y - p1.y));
+    const midX = (p1.x + p2.x) / 2 - rect.left;
+    const midY = (p1.y + p2.y) / 2 - rect.top;
+
+    pinchState = {
+      startDist: startDist,
+      startZoom: viewTransform.zoom,
+      canvasU: (midX - viewTransform.panX) / viewTransform.zoom,
+      canvasV: (midY - viewTransform.panY) / viewTransform.zoom
+    };
+  }
+
+  function updatePinchGesture() {
+    if (!isPinching || !pinchState || activePointers.size < 2) return;
+    const pts = Array.from(activePointers.values());
+    const rect = el.drawFrame.getBoundingClientRect();
+    const p1 = pts[0];
+    const p2 = pts[1];
+    const curDist = Math.max(10, Math.hypot(p2.x - p1.x, p2.y - p1.y));
+    const midX = (p1.x + p2.x) / 2 - rect.left;
+    const midY = (p1.y + p2.y) / 2 - rect.top;
+
+    const newZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, pinchState.startZoom * (curDist / pinchState.startDist)));
+    viewTransform.zoom = newZoom;
+    viewTransform.panX = midX - pinchState.canvasU * newZoom;
+    viewTransform.panY = midY - pinchState.canvasV * newZoom;
+    applyCanvasTransform();
+  }
+
   function onDrawPointerDown(e) {
-    if (e.button !== undefined && e.button !== 0) return;
+    if (e.button !== undefined && e.button !== 0 && e.button !== 1) return;
     clearCreateError();
-    if (createState.activeColor === Codec.ERASER_COLOR && createState.strokes.length === 0) {
+    e.preventDefault();
+
+    try {
+      el.drawFrame.setPointerCapture(e.pointerId);
+    } catch (_) {}
+
+    activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    // Two or more fingers -> Pinch-to-Zoom & 2-finger Pan!
+    if (activePointers.size >= 2) {
+      startPinchGesture();
       return;
     }
 
-    e.preventDefault();
-    try {
-      el.drawCanvas.setPointerCapture(e.pointerId);
-    } catch (_) {}
+    // If still finishing a pinch, don't start drawing
+    if (isPinching) return;
+
+    // Pan Mode (1-finger/mouse drag) or middle-button drag
+    if ((viewTransform.panMode && viewTransform.zoom > 1) || e.button === 1) {
+      isSinglePanning = true;
+      singlePanState = {
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        startPanX: viewTransform.panX,
+        startPanY: viewTransform.panY
+      };
+      el.drawFrame.classList.add('is-panning');
+      return;
+    }
+
+    // Eraser on empty canvas -> no-op
+    if (createState.activeColor === Codec.ERASER_COLOR && createState.strokes.length === 0) {
+      return;
+    }
 
     const pt = pointerToLogical(e);
     const stroke = {
@@ -436,11 +643,33 @@
     createState.strokes.push(stroke);
     createState.currentStroke = stroke;
     createState.isDrawing = true;
+    createState.drawPointerId = e.pointerId;
+    createState.drawStartedAt = performance.now();
     redrawCreateCanvas();
   }
 
   function onDrawPointerMove(e) {
-    if (!createState.isDrawing || !createState.currentStroke) return;
+    if (activePointers.has(e.pointerId)) {
+      activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+
+    if (isPinching) {
+      e.preventDefault();
+      updatePinchGesture();
+      return;
+    }
+
+    if (isSinglePanning && singlePanState && singlePanState.pointerId === e.pointerId) {
+      e.preventDefault();
+      viewTransform.panX = singlePanState.startPanX + (e.clientX - singlePanState.startX);
+      viewTransform.panY = singlePanState.startPanY + (e.clientY - singlePanState.startY);
+      applyCanvasTransform();
+      return;
+    }
+
+    if (!createState.isDrawing || !createState.currentStroke || createState.drawPointerId !== e.pointerId) {
+      return;
+    }
 
     e.preventDefault();
     const pt = pointerToLogical(e);
@@ -455,19 +684,40 @@
   }
 
   function onDrawPointerUp(e) {
-    if (!createState.isDrawing) return;
-    createState.isDrawing = false;
-    createState.currentStroke = null;
+    activePointers.delete(e.pointerId);
     try {
-      el.drawCanvas.releasePointerCapture(e.pointerId);
+      el.drawFrame.releasePointerCapture(e.pointerId);
     } catch (_) {}
-    updateCreateUI();
+
+    if (isPinching) {
+      if (activePointers.size === 0) {
+        isPinching = false;
+        pinchState = null;
+      } else if (activePointers.size >= 2) {
+        startPinchGesture();
+      }
+      return;
+    }
+
+    if (isSinglePanning && singlePanState && singlePanState.pointerId === e.pointerId) {
+      isSinglePanning = false;
+      singlePanState = null;
+      el.drawFrame.classList.remove('is-panning');
+      return;
+    }
+
+    if (createState.isDrawing && createState.drawPointerId === e.pointerId) {
+      createState.isDrawing = false;
+      createState.currentStroke = null;
+      createState.drawPointerId = null;
+      updateCreateUI();
+    }
   }
 
-  el.drawCanvas.addEventListener('pointerdown', onDrawPointerDown);
-  el.drawCanvas.addEventListener('pointermove', onDrawPointerMove);
-  el.drawCanvas.addEventListener('pointerup', onDrawPointerUp);
-  el.drawCanvas.addEventListener('pointercancel', onDrawPointerUp);
+  el.drawFrame.addEventListener('pointerdown', onDrawPointerDown);
+  el.drawFrame.addEventListener('pointermove', onDrawPointerMove);
+  el.drawFrame.addEventListener('pointerup', onDrawPointerUp);
+  el.drawFrame.addEventListener('pointercancel', onDrawPointerUp);
 
   // Undo & Clear
   el.btnUndo.addEventListener('click', undoLastStroke);
@@ -485,6 +735,9 @@
     btn.addEventListener('click', function () {
       const idx = parseInt(btn.getAttribute('data-color'), 10);
       createState.activeColor = isNaN(idx) ? 0 : idx;
+      if (viewTransform.panMode) {
+        setPanMode(false);
+      }
       updatePaletteUI();
       Sound.playTap();
     });
@@ -495,6 +748,9 @@
     btn.addEventListener('click', function () {
       const sizeIdx = parseInt(btn.getAttribute('data-size'), 10);
       createState.activeSize = isNaN(sizeIdx) ? 0 : sizeIdx;
+      if (viewTransform.panMode) {
+        setPanMode(false);
+      }
       el.sizeBtns.forEach(function (b) {
         const active = b === btn;
         b.classList.toggle('is-active', active);
@@ -1042,6 +1298,7 @@
   // Initial boot
   updatePaletteUI();
   renderTemplatePicker(false);
+  applyCanvasTransform();
   redrawCreateCanvas();
   handleRoute();
 })(window);
