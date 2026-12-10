@@ -76,6 +76,7 @@
     drawFrame: document.getElementById('draw-frame'),
     drawCanvas: document.getElementById('draw-canvas'),
     drawPlaceholder: document.getElementById('draw-placeholder'),
+    zoomBadge: document.getElementById('zoom-badge'),
     btnZoomOut: document.getElementById('btn-zoom-out'),
     btnZoomReset: document.getElementById('btn-zoom-reset'),
     btnZoomIn: document.getElementById('btn-zoom-in'),
@@ -472,10 +473,16 @@
     el.btnZoomIn.disabled = z >= MAX_ZOOM - 0.001;
 
     const isZoomed = z > MIN_ZOOM + 0.001;
-    el.btnPanMode.hidden = !isZoomed;
+    el.btnPanMode.disabled = !isZoomed;
     el.btnPanMode.classList.toggle('is-active', viewTransform.panMode && isZoomed);
     el.btnPanMode.setAttribute('aria-pressed', String(viewTransform.panMode && isZoomed));
+    el.drawFrame.classList.toggle('is-zoomed', isZoomed);
     el.drawFrame.classList.toggle('is-pan-mode', viewTransform.panMode && isZoomed);
+
+    if (el.zoomBadge) {
+      el.zoomBadge.hidden = !isZoomed;
+      el.zoomBadge.textContent = (viewTransform.panMode ? '✋ 移動中 ' : '🔍 ') + pct + '%';
+    }
   }
 
   function zoomAroundPoint(newZoom, focalX, focalY) {
@@ -718,6 +725,7 @@
   el.drawFrame.addEventListener('pointermove', onDrawPointerMove);
   el.drawFrame.addEventListener('pointerup', onDrawPointerUp);
   el.drawFrame.addEventListener('pointercancel', onDrawPointerUp);
+  el.drawFrame.addEventListener('lostpointercapture', onDrawPointerUp);
 
   // Undo & Clear
   el.btnUndo.addEventListener('click', undoLastStroke);
